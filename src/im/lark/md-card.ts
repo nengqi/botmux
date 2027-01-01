@@ -38,6 +38,7 @@ import { t, type Locale } from '../../i18n/index.js';
 import type { ModelFallbackState } from '../../types.js';
 import {
   REPLY_CARD_FOOTER_ELEMENT_ID,
+  needsSpaceBeforeMarker,
   REPLY_CARD_FOOTER_MARKER,
   replyCardHeadingElementId,
 } from './reply-card-footer-signature.js';
@@ -1512,7 +1513,8 @@ export function buildReplyCardFooter(opts: {
     // 尾部紧挨会话名右定界符（2 个 U+2063）时与签名之间隔一个空格，
     // 否则连成 6 个，用途标记替换后长度错位、去名后又少 2 个，卡片用途会被认错。
     const endsWithSessionName = Boolean(sessionSeg && hasReplyFooterSessionName(sessionSeg) && parts[0].endsWith(sessionSeg));
-    signedContent = `${parts[0]}${endsWithSessionName ? ' ' : ''}${REPLY_CARD_FOOTER_MARKER}`;
+    // 以标点收尾的加粗紧挨标记会露出星号，同样隔一个空格。
+    signedContent = `${parts[0]}${endsWithSessionName || needsSpaceBeforeMarker(parts[0]) ? ' ' : ''}${REPLY_CARD_FOOTER_MARKER}`;
   }
   const content = `<font color='grey'>${signedContent}</font>`;
   return {

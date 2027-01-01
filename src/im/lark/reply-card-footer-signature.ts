@@ -41,3 +41,18 @@ export function replyCardHeadingElementId(level: 1 | 2, seq: number): string {
   return `botmux_md_h${level}_${seq}`;
 }
 export const REPLY_CARD_HEADING_ELEMENT_ID_RE = /^botmux_md_h([12])_\d+$/;
+
+/**
+ * Invisible markers are neither whitespace nor punctuation to CommonMark, so
+ * one placed directly against an emphasis delimiter whose inner side is
+ * punctuation (`**完成。**` + marker, marker + `**[Team](…)**`) keeps the pair
+ * from forming and Lark shows the asterisks. A space on the marker's side
+ * restores it without touching the authored text.
+ */
+export function needsSpaceBeforeMarker(text: string): boolean {
+  return /(?:(?![*~])[\p{P}\p{S}][*~]+|_)$/u.test(text);
+}
+
+export function needsSpaceAfterMarker(text: string): boolean {
+  return /^(?:[*~]+(?![*~])[\p{P}\p{S}]|_)/u.test(text);
+}

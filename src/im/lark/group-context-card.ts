@@ -1,4 +1,4 @@
-import { REPLY_CARD_FOOTER_ELEMENT_ID, REPLY_CARD_FOOTER_MARKER } from './reply-card-footer-signature.js';
+import { needsSpaceAfterMarker, needsSpaceBeforeMarker, REPLY_CARD_FOOTER_ELEMENT_ID, REPLY_CARD_FOOTER_MARKER } from './reply-card-footer-signature.js';
 import { REPLY_FOOTER_SESSION_NAME_DELIMITER, repairReplyFooterSessionName } from '../../services/reply-card-render.js';
 import { messages as zhMessages } from '../../i18n/zh.js';
 import { messages as enMessages } from '../../i18n/en.js';
@@ -228,11 +228,11 @@ export function hasTrailingGroupContextMediaPurposeMarker(value: string): boolea
 }
 
 /** Append a reserved purpose carrier without merging into an existing trailing
- * U+2063 run. Stripping first + spacing only when the stripped base still ends
- * with U+2063 keeps repeated stamping idempotent. */
+ * U+2063 run or breaking a closing `**`. Stripping first + spacing only when
+ * the stripped base still needs it keeps repeated stamping idempotent. */
 function appendSeparatedPurposeMarker(base: string, marker: string): string {
   const stripped = stripTrailingGroupContextCardPurposeMarker(base);
-  const separator = stripped.endsWith('\u2063') ? ' ' : '';
+  const separator = stripped.endsWith('\u2063') || needsSpaceBeforeMarker(stripped) ? ' ' : '';
   return `${stripped}${separator}${marker}`;
 }
 
@@ -247,7 +247,10 @@ function stampFooterPurposeCarrier(value: string, marker: string): string {
   const tail = content.slice(end);
   const opening = /^<font\b[^>]*>/i.exec(head);
   const contentStart = opening?.[0].length ?? 0;
-  const insertAtStart = (text: string) => `${head.slice(0, contentStart)}${text}${head.slice(contentStart)}`;
+  const insertAtStart = (text: string) => {
+    const rest = head.slice(contentStart);
+    return `${head.slice(0, contentStart)}${text}${needsSpaceAfterMarker(rest) ? ' ' : ''}${rest}`;
+  };
   // A signature moved in front of a session name touches the name's opening
   // delimiter (4 + 2). Count that run too, or re-stamping signs the footer
   // again and the delimiter is lost with the oversized run.
@@ -268,8 +271,9 @@ function stampFooterPurposeCarrier(value: string, marker: string): string {
   }
   // Keep the carrier apart from a run already at the end: the signature of an
   // empty compatibility footer, or the closing delimiter of a trailing session
-  // name (2 + 13 would read as the runtime purpose).
-  const separator = head.endsWith('\u2063') ? ' ' : '';
+  // name (2 + 13 would read as the runtime purpose). A closing `**` needs the
+  // same gap to stay bold.
+  const separator = head.endsWith('\u2063') || needsSpaceBeforeMarker(head) ? ' ' : '';
   return `${head}${separator}${marker}${tail}`;
 }
 
