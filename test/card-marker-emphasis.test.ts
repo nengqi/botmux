@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { markGroupContextCardPurpose, projectGroupContextCard } from '../src/im/lark/group-context-card.js';
 import { buildCanonicalFinalReplyCard, buildReplyCardFooter } from '../src/im/lark/md-card.js';
 import { extractCardContent } from '../src/im/lark/message-parser.js';
+import { REPLY_CARD_FOOTER_ELEMENT_ID } from '../src/im/lark/reply-card-footer-signature.js';
 
 const md = new MarkdownIt({ html: true });
 /** What is left as literal text once emphasis, links and code are rendered. */
@@ -57,6 +58,25 @@ describe('invisible card markers leave emphasis intact', () => {
       expect(visibleText(footer)).toBe(visibleText(brand));
       expectStableMarker(marked);
     });
+
+  it.each([
+    ['**[Team](https://example.com)**', 'Team'],
+    ['_Team_', 'Team'],
+  ])('repairs a pre-fix serialized footer with a leading signature touching %s on rewrite', (brand, visible) => {
+    const card = JSON.parse(buildCanonicalFinalReplyCard({ markdown: '正文', brand }) as string);
+    const footer = card.body.elements.find((element: any) => element.element_id === REPLY_CARD_FOOTER_ELEMENT_ID);
+    // Shape written by the pre-fix stamper: the signature run sits at content
+    // start with no gap, and the purpose carrier follows the closing delimiter.
+    footer.content = `<font color='grey'>${'\u2063'.repeat(4)}${brand}${'\u2063'.repeat(13)}</font>`;
+    const oldCard = JSON.stringify(card);
+
+    const rewritten = markGroupContextCardPurpose(oldCard, 'message');
+    const rewrittenFooter = markdownOf(rewritten).at(-1)!;
+    expect(rewrittenFooter).toContain(`${'\u2063'.repeat(4)} `);
+    expect(visibleText(rewrittenFooter)).toBe(visible);
+    expectStableMarker(rewritten);
+    expect(markGroupContextCardPurpose(markGroupContextCardPurpose(oldCard, 'runtime'), 'message')).toBe(rewritten);
+  });
 
   it('keeps a single-segment footer template that ends in bold punctuation rendered', () => {
     const footer = buildReplyCardFooter({ brand: '', executionDurationMs: 5_000,

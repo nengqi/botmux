@@ -269,6 +269,17 @@ function stampFooterPurposeCarrier(value: string, marker: string): string {
       head = insertAtStart(REPLY_CARD_FOOTER_MARKER);
     }
   }
+  // An existing leading signature (cards stamped before this gap existed) is
+  // not re-inserted by insertAtStart, so repair its boundary here as well.
+  // The predicate is anchored right after the four code points and stays
+  // false once the space is present, keeping re-stamping idempotent; the
+  // 4+2 session-name run is untouched because the following code points are
+  // the name delimiter.
+  const leadingSignatureRest = head.slice(contentStart + REPLY_CARD_FOOTER_MARKER.length);
+  if (head.startsWith(REPLY_CARD_FOOTER_MARKER, contentStart)
+    && needsSpaceAfterMarker(leadingSignatureRest)) {
+    head = `${head.slice(0, contentStart + REPLY_CARD_FOOTER_MARKER.length)} ${leadingSignatureRest}`;
+  }
   // Keep the carrier apart from a run already at the end: the signature of an
   // empty compatibility footer, or the closing delimiter of a trailing session
   // name (2 + 13 would read as the runtime purpose). A closing `**` needs the
