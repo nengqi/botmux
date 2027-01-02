@@ -10768,6 +10768,7 @@ const SEND_HELP_BODY = [
   '       --dry-run                       不发送：把正文按卡片渲染后输出 JSON 与告警，用于发送前自查',
   '                                      （只渲染正文；不上传图片/附件、不解析 @、不加页脚）',
   '    图表：正文里的 ```vega-lite 代码块会渲染成飞书原生图表（柱/条/折线/面积/散点/饼）。',
+  '      竖向柱状图用 encoding.xOffset.field 指定并排系列，与 x 字段不同，color 若有须与 xOffset 同字段。',
   '      只接受 data.values 内联数据（≤500 行）；url/transform/expr/params 等会被拒绝。',
   '      不支持的写法降级为一行说明 + 原始数据表，并在 stderr 给出原因。',
   '       --plugin-card-action <plugin-id>',

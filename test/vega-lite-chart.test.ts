@@ -14,6 +14,17 @@ const spec = (overrides: Record<string, unknown> = {}) => JSON.stringify({
   encoding: { x: { field: 'd', type: 'ordinal' }, y: { field: 'v', type: 'quantitative' } },
   ...overrides,
 });
+// Independent synthetic groups with one missing observation (B, Second).
+const groupedRows = [
+  { group: 'A', metric: 'First', value: 3 },
+  { group: 'A', metric: 'Second', value: 7 },
+  { group: 'B', metric: 'First', value: 11 },
+];
+const groupedAxes = {
+  x: { field: 'group', type: 'nominal' },
+  y: { field: 'value', type: 'quantitative' },
+};
+const offset = { field: 'metric' };
 
 describe('convertVegaLiteFence', () => {
   it('rebuilds a vertical bar chart as a VChart spec', () => {
@@ -33,6 +44,43 @@ describe('convertVegaLiteFence', () => {
       encoding: { x: { field: 'v', type: 'quantitative' }, y: { field: 'd', type: 'nominal' } },
     }));
     expect(result.ok && result.element.chart_spec).toMatchObject({ type: 'bar', direction: 'horizontal', xField: 'v', yField: 'd' });
+  });
+
+  it.each([undefined, { field: 'metric', title: 'Metric' }])('groups vertical bars with color %j', color => {
+    const result = convertVegaLiteFence(spec({
+      data: { values: groupedRows }, encoding: { ...groupedAxes, xOffset: offset, color },
+    }));
+    expect(result.ok && result.element.chart_spec).toEqual({
+      type: 'bar', data: { values: groupedRows }, title: { text: '上账' },
+      xField: ['group', 'metric'], yField: 'value', stack: false, seriesField: 'metric',
+      legends: { visible: true, ...(color ? { title: { visible: true, text: 'Metric' } } : {}) },
+    });
+  });
+
+  it('keeps the exact stacked bar spec when color is supplied without xOffset', () => {
+    const result = convertVegaLiteFence(spec({
+      data: { values: groupedRows }, encoding: { ...groupedAxes, color: offset },
+    }));
+    expect(result.ok && result.element.chart_spec).toEqual({
+      type: 'bar', data: { values: groupedRows }, title: { text: '上账' },
+      xField: 'group', yField: 'value', seriesField: 'metric', legends: { visible: true },
+    });
+  });
+
+  it.each([
+    ['line', 'line', { ...groupedAxes, xOffset: offset }, 'encoding_xOffset_not_supported'],
+    ['scatter', 'point', { ...groupedAxes, xOffset: offset }, 'encoding_xOffset_not_supported'],
+    ['pie', 'arc', { theta: groupedAxes.y, color: offset, xOffset: offset }, 'encoding_xOffset_not_supported'],
+    ['horizontal bar', 'bar', { x: groupedAxes.y, y: groupedAxes.x, xOffset: offset }, 'encoding_xOffset_requires_vertical_bar'],
+    ['explicit horizontal bar', { type: 'bar', orient: 'horizontal' }, { ...groupedAxes, xOffset: offset }, 'encoding_xOffset_requires_vertical_bar'],
+    ['missing offset field', 'bar', { ...groupedAxes, xOffset: { field: 'absent' } }, 'encoding_xOffset_field_missing'],
+    ['offset equal to x', 'bar', { ...groupedAxes, xOffset: groupedAxes.x }, 'encoding_xOffset_matches_x'],
+    ['offset different from color', 'bar', { ...groupedAxes, xOffset: offset, color: groupedAxes.x }, 'encoding_xOffset_color_mismatch'],
+  ] as const)('degrades %s with xOffset to a data table', (_label, mark, encoding, reason) => {
+    const result = convertVegaLiteFence(spec({ data: { values: groupedRows }, mark, encoding }));
+    expect(result).toMatchObject({ ok: false, reason, rows: groupedRows });
+    if (result.ok) throw new Error('expected chart degradation');
+    expect(degradedVegaLiteElements(result)[1]).toMatchObject({ tag: 'table' });
   });
 
   it('maps line/area series, scatter and donut charts', () => {

@@ -234,6 +234,22 @@ describe('Lark mention suppression at the provider write boundary', () => {
     expect(bottomAxisTitle).toBe('Owner');
   });
 
+  it('preserves grouped bar xField references when mentions are disabled', async () => {
+    const { app, writes } = capture();
+    const field = '<at id=ou_owner>Owner</at>';
+    const values = [{ group: 'A', [field]: 'First', value: 3 }, { group: 'A', [field]: 'Second', value: 7 }];
+    const converted = convertVegaLiteFence(JSON.stringify({
+      data: { values }, mark: 'bar',
+      encoding: { x: { field: 'group' }, y: { field: 'value' }, xOffset: { field } },
+    }));
+    if (!converted.ok) throw new Error(converted.reason);
+    await sendMessage(app, 'oc_test', JSON.stringify({ schema: '2.0', body: { elements: [converted.element] } }), 'interactive');
+    const wire = JSON.parse(writes[0].data.content);
+    expect(wire.body.elements[0].chart_spec).toMatchObject({
+      xField: ['group', field], seriesField: field, data: { values },
+    });
+  });
+
   it('keeps chart data rows as scalar records instead of interpreting them as card nodes', async () => {
     const { app, writes } = capture();
     // Kimi R5 probe A: no <at> anywhere; `tag:'at'` is an ordinary category

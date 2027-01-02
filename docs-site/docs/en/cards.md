@@ -474,6 +474,7 @@ What's supported:
 - Inline `data.values` only, at most 500 rows; values are string / number / boolean / null.
 - `mark`: `bar` (horizontal when only x is quantitative), `line`, `area`, `point`, `arc` (pie; `innerRadius > 0` for a donut). A pie takes only `theta` (value) and `color` (category); no `x` / `y`, and `theta` has no `title`.
 - Encoding channels: `x`, `y`, `color` (series), `theta`; each accepts only `field`, `type`, `title`. `x` / `y` titles become axis titles and the `color` title becomes the legend title.
+- For side-by-side vertical bars, use `"xOffset": {"field": "metric"}` in `encoding`. Use a different field for `x`, and one row per category and metric. You can omit the row for a missing bar. `color` is optional and must use the offset field when present. Multi-series bars without `xOffset` keep their stacked layout. Other chart types, horizontal bars, and combinations of separate offset and color fields fall back to a table.
 - `type: temporal` is not parsed as a date; values show as categories in the given order, so sort them first.
 - At most 5 charts per card. The whole message must fit Lark's 30 KB; when it doesn't, charts step down "chart → 50-row table → 10-row table → note only".
 

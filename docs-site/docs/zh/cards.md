@@ -485,6 +485,7 @@ PUPPETEER_CACHE_DIR="$PWD/browser" \
 - 数据只能用 `data.values` 内联，最多 500 行，值为字符串 / 数字 / 布尔 / null。
 - 图形 `mark`：`bar`（只有 x 是数值时画横向条形）、`line`、`area`、`point`、`arc`（饼图；`innerRadius > 0` 是环图）。饼图只写 `theta`（数值）和 `color`（类别），不能带 `x` / `y`，`theta` 不支持 `title`。
 - 编码通道：`x`、`y`、`color`（分组）、`theta`；每个通道只认 `field`、`type`、`title`。`x` / `y` 的 `title` 是坐标轴标题，`color` 的 `title` 是图例标题。
+- 竖向柱状图并排时，在 `encoding` 中加 `"xOffset": {"field": "metric"}`。它与 `x` 使用不同字段，每行一个类别和指标组合，缺值时可省略该行。`color` 可省略，填写时与 `xOffset` 使用同一个字段。没有 `xOffset` 的多系列柱图保持堆叠。横向柱图、其他图形以及 `color` 与 `xOffset` 不同的图会降级成表格。
 - `type: temporal` 不会解析日期，只按给定顺序当类别显示，请先排好序。
 - 每张卡最多 5 个图表。整条消息不能超过飞书的 30 KB，放不下时按「图表 → 50 行数据表 → 10 行数据表 → 只留说明」逐级降级。
 

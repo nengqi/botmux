@@ -46,7 +46,7 @@ export type VegaLiteConversion =
   | { ok: false; reason: string; title?: string; rows?: Row[]; totalRows?: number };
 
 const TOP_LEVEL_KEYS = new Set(['$schema', 'title', 'description', 'data', 'mark', 'encoding', 'width', 'height']);
-const ENCODING_CHANNELS = new Set(['x', 'y', 'color', 'theta']);
+const ENCODING_CHANNELS = new Set(['x', 'y', 'color', 'theta', 'xOffset']);
 const CHANNEL_KEYS = new Set(['field', 'type', 'title']);
 const FIELD_TYPES = new Set(['nominal', 'ordinal', 'quantitative', 'temporal']);
 /** Keys whose presence anywhere means the spec relies on Vega runtime
@@ -193,6 +193,8 @@ function buildChartSpec(spec: Record<string, unknown>, rows: Row[], title: strin
   const y = channel('y');
   const color = channel('color');
   const theta = channel('theta');
+  const xOffset = channel('xOffset');
+  if (xOffset && mark.type !== 'bar') throw new Unsupported('encoding_xOffset_not_supported');
   const base: Record<string, unknown> = {
     data: { values: rows },
     ...(title ? { title: { text: title } } : {}),
@@ -201,7 +203,8 @@ function buildChartSpec(spec: Record<string, unknown>, rows: Row[], title: strin
     visible: true,
     ...(channel?.title ? { title: { visible: true, text: channel.title } } : {}),
   });
-  const legend = color ? { legends: legendSpec(color) } : {};
+  const seriesChannel = color ?? xOffset;
+  const legend = seriesChannel ? { legends: legendSpec(seriesChannel) } : {};
   // Axis titles: x is always the bottom axis and y the left one in VChart,
   // including horizontal bars (value on x, category on y).
   const axisTitles = (xChannel: Channel, yChannel: Channel) => {
@@ -227,17 +230,25 @@ function buildChartSpec(spec: Record<string, unknown>, rows: Row[], title: strin
   }
   if (!x || !y) throw new Unsupported('x_and_y_required');
   if (theta) throw new Unsupported('encoding_theta_not_supported');
-  const series = color ? { seriesField: color.field } : {};
+  const series = seriesChannel ? { seriesField: seriesChannel.field } : {};
   switch (mark.type) {
     case 'bar': {
       // Vega-Lite infers orientation from which axis is quantitative.
       const horizontal = isQuantitative(x, rows) && !isQuantitative(y, rows);
+      if (xOffset) {
+        if (horizontal || (isPlainObject(spec.mark) && spec.mark.orient === 'horizontal')) {
+          throw new Unsupported('encoding_xOffset_requires_vertical_bar');
+        }
+        if (xOffset.field === x.field) throw new Unsupported('encoding_xOffset_matches_x');
+        if (color && color.field !== xOffset.field) throw new Unsupported('encoding_xOffset_color_mismatch');
+      }
       return {
         type: 'bar',
         ...base,
         ...(horizontal ? { direction: 'horizontal' } : {}),
-        xField: x.field,
+        xField: xOffset ? [x.field, xOffset.field] : x.field,
         yField: y.field,
+        ...(xOffset ? { stack: false } : {}),
         ...series,
         ...legend,
         ...axisTitles(x, y),
