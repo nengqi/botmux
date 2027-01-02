@@ -610,6 +610,7 @@ describe('Antigravity replies while background work is still running', () => {
     { label: 'backtick', text: '`BOTMUX_NO_REPLY`' },
     { label: 'fence', text: '```\nBOTMUX_NOTHING_TO_SEND\n```' },
     { label: 'bold', text: '**BOTMUX_NO_REPLY**' },
+    { label: 'repeated-glitch', text: 'BOTMUX_NOTHING_TO_SENDを進\nBOTMUX_NOTHING_TO_SENDを進' },
   ])('records deliberate silent terminal evidence without emitting pure $label sentinels', ({ label, text }) => {
     const h = rig();
     const turnId = `om_pure_silent_terminal_${label}`;
@@ -651,6 +652,72 @@ describe('Antigravity replies while background work is still running', () => {
       h.settle();
       expect(h.scope.send).not.toHaveBeenCalled();
       expect(h.terminalDispositions).toEqual([{ turnId, outputDisposition: 'nothing_to_send' }]);
+    } finally { h.close(); }
+  });
+
+  it.each([
+    {
+      label: 'inline-trailing',
+      text: 'BOTMUX_NOTHING_TO_SENDを進\nWait—Oops, let me emit only `BOTMUX_NOTHING_TO_SEND`.',
+    },
+    {
+      label: 'standalone-glitched-trailing',
+      text: 'BOTMUX_NOTHING_TO_SEND\n\n真实旁白\n\nBOTMUX_NOTHING_TO_SENDを進',
+    },
+  ])('suppresses $label post-final narration on a required reply without re-posting it', ({ label, text }) => {
+    const h = rig();
+    const turnId = `om_post_final_malformed_narration_${label}`;
+    const markedAt = Date.now();
+    try {
+      h.scope.replyDeliveryMode = () => 'send';
+      h.scope.frozenImReplyTurn = () => true;
+      h.queue.mark(turnId, '已显式交付后的畸形哨兵旁白', markedAt);
+      h.markers([{
+        sessionId: 'sid-background', turnId, messageId: 'om_delivered_final',
+        sentAtMs: markedAt + 100, responseKind: 'final', deliveryKind: 'current_session_send',
+        targetChatId: 'oc_test', targetRootMessageId: 'om_root',
+      }]);
+      h.append(user('已显式交付后的畸形哨兵旁白'), answer(text));
+      h.scope.screen = '? for shortcuts';
+      h.scope.newTask = false;
+      h.tick();
+      h.tick();
+      h.settle();
+      expect(h.scope.send).not.toHaveBeenCalled();
+      expect(h.terminalDispositions).toEqual([{ turnId, outputDisposition: 'nothing_to_send' }]);
+    } finally { h.close(); }
+  });
+
+  it.each([
+    { label: 'zero-marker', responseKind: undefined },
+    { label: 'progress-only', responseKind: 'progress' },
+  ])('delivers a bookended real answer on a required reply with $label markers', ({ responseKind }) => {
+    const h = rig();
+    const turnId = `om_bookended_real_answer_${responseKind ?? 'none'}`;
+    const markedAt = Date.now();
+    const realAnswer = '已修复空指针，真实 worker 必答路径保留这条结论。';
+    try {
+      h.scope.replyDeliveryMode = () => 'send';
+      h.scope.frozenImReplyTurn = () => true;
+      h.queue.mark(turnId, '未交付 final 的双锚点真实答复', markedAt);
+      h.markers(responseKind === undefined ? [] : [{
+        sessionId: 'sid-background', turnId, messageId: 'om_progress_only',
+        sentAtMs: markedAt + 100, responseKind, deliveryKind: 'current_session_send',
+        targetChatId: 'oc_test', targetRootMessageId: 'om_root',
+      }]);
+      h.append(
+        user('未交付 final 的双锚点真实答复'),
+        answer(`BOTMUX_NOTHING_TO_SEND\n${realAnswer}\nBOTMUX_NOTHING_TO_SEND`),
+      );
+      h.scope.screen = '? for shortcuts';
+      h.scope.newTask = false;
+      h.tick();
+      h.tick();
+      h.settle();
+      expect(h.scope.send.mock.calls.map(([msg]: any[]) => msg)).toContainEqual(
+        expect.objectContaining({ type: 'final_output', turnId, content: realAnswer }),
+      );
+      expect(h.terminalDispositions).toEqual([]);
     } finally { h.close(); }
   });
 
@@ -1505,6 +1572,11 @@ describe('Antigravity replies while background work is still running', () => {
       'Waiting for subagent (task-70) to finish. BOTMUX_NO_REPLY',
       '正在等待子代理返回中：`BOTMUX_NOTHING_TO_SEND`',
       `Waiting for subagents...\n\`BOTMUX_NO_REPLY\`\n${citation}`,
+      // Multilingual token-glitched standalone/repeated sentinels -> suppressed.
+      'BOTMUX_NOTHING_TO_SENDを進',
+      '`BOTMUX_NOTHING_TO_SEND`.',
+      'BOTMUX_NOTHING_TO_SENDを進\nBOTMUX_NOTHING_TO_SENDを進',
+      '` BOTMUX_NOTHING_TO_SEND `',
     ].entries()) {
       expect(hasAntigravitySilentSentinel(text), `sentinel detected for: ${text}`).toBe(true);
       expect(isAntigravitySilentBackgroundReply(text, false), `silent reply for: ${text}`).toBe(true);
@@ -1532,6 +1604,31 @@ describe('Antigravity replies while background work is still running', () => {
     expect(isAntigravitySilentBackgroundReply('Report ok.\nBOTMUX_NOTHING_TO_SEND', true)).toBe(false);
     expect(adopt.take(owner, candidate('Report ok.\nBOTMUX_NOTHING_TO_SEND', 'adopt-1'), { adoptMode: true })?.answer)
       .toBe('Report ok.\nBOTMUX_NOTHING_TO_SEND');
+  });
+
+  it('preserves bookended prose until an exact final send proves post-delivery narration', () => {
+    const owner = { turnId: 'om_bookended', dispatchAttempt: 0, markTimeMs: 100 };
+    const selfCorrection = 'BOTMUX_NOTHING_TO_SENDを進\nWait—Oops, let me emit only `BOTMUX_NOTHING_TO_SEND`.';
+    const realAnswer = '已修复空指针，Antigravity 回归测试通过。';
+    const bookendedAnswer = `BOTMUX_NOTHING_TO_SENDを進\n${realAnswer}\n\`BOTMUX_NOTHING_TO_SEND\`.`;
+    let sequence = 0;
+    const take = (text: string, markers: BridgeSendMarker[] = [], adoptMode = false) =>
+      new AntigravityBackgroundReplyPreview().take(
+        owner,
+        { kind: 'assistant_final', uuid: `bookended-${sequence++}`, timestampMs: 150, text },
+        { markers, nextBoundaryMs: 200, adoptMode },
+      );
+    const finalMarker = {
+      turnId: owner.turnId, dispatchAttempt: 0, sentAtMs: 150, responseKind: 'final' as const,
+    };
+
+    expect(hasAntigravitySilentSentinel(bookendedAnswer)).toBe(false);
+    expect(take(bookendedAnswer)?.answer).toBe(realAnswer);
+    expect(take(selfCorrection)?.answer).toContain('Wait—Oops');
+    expect(take(selfCorrection, [{ ...finalMarker, responseKind: 'progress' }])?.answer)
+      .toContain('Wait—Oops');
+    expect(take(selfCorrection, [finalMarker])).toBeUndefined();
+    expect(take(selfCorrection, [finalMarker], true)?.answer).toBe(selfCorrection);
   });
 
   it('exposes the exact-turn final-send suppression predicate', () => {

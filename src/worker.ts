@@ -330,7 +330,7 @@ import {
   type ClaudeOpenTurnObservation,
   type ClaudeOpenTurnEvaluateAction,
 } from './services/claude-open-turn-watchdog.js';
-import { antigravitySupersededHostDeferIndex, attributableBridgeReplyMarkers, attributableSupersededFinalMarkers, bridgeGateInputForTurn, bridgePostText, bridgeSendMarkerCoversOwnThread, composeFailedBridgeFallbackContent, finalBridgeSendMarkerCoversOwnThread, hasDeliveredFinalBridgeMarker, hasTrailingBridgeSentinelLine, isBridgeNothingToSendFinal, isFinalBridgeSendMarker, parseTrailingBridgeNeedsInput, resolveAntigravityFoldedHostDeliveredFinalMarkers, shouldDeferAntigravitySupersededHostEmit, shouldSuppressBridgeEmit, shouldSuppressStructuredFallback, structuredFallbackKind, stripTrailingBridgeSentinelLine, type BridgeSendMarker } from './services/bridge-fallback-gate.js';
+import { antigravitySupersededHostDeferIndex, attributableBridgeReplyMarkers, attributableSupersededFinalMarkers, bridgeGateInputForTurn, bridgePostText, bridgeSendMarkerCoversOwnThread, composeFailedBridgeFallbackContent, finalBridgeSendMarkerCoversOwnThread, hasDeliveredFinalBridgeMarker, hasTrailingBridgeSentinelLine, isBridgeNothingToSendFinal, isFinalBridgeSendMarker, parseTrailingBridgeNeedsInput, resolveAntigravityFoldedHostDeliveredFinalMarkers, shouldDeferAntigravitySupersededHostEmit, shouldSuppressBridgeEmit, shouldSuppressDeliveredBridgeSentinelNarration, shouldSuppressStructuredFallback, structuredFallbackKind, stripTrailingBridgeSentinelLine, type BridgeSendMarker } from './services/bridge-fallback-gate.js';
 import { resolveAbsorbedTurnCoverage, type AbsorbedTurnCoverage } from './core/turn-absorption.js';
 import { buildSubmitMessagePreview } from './services/submit-notification.js';
 import {
@@ -34048,6 +34048,9 @@ function emitReadyCodexTurns(selectedTurns?: CodexPendingTurn[]): void {
         : bridgePostText(text, adoptMode);
     const isDeliberateSilentTurn = (): boolean => !adoptMode && (
       isBridgeNothingToSendFinal(turn.finalText)
+      || shouldSuppressDeliveredBridgeSentinelNarration(
+        gateInput, nextBoundaryMs, markers, adoptMode, replyDeliveryMode(),
+      )
       || (lastInitConfig?.cliId === 'antigravity'
         && typeof antigravityBackgroundReplyPreview !== 'undefined'
         && antigravityBackgroundReplyPreview.isPureSilent(turn.finalText ?? ''))
@@ -34115,7 +34118,7 @@ function emitReadyCodexTurns(selectedTurns?: CodexPendingTurn[]): void {
     // waiting on its scheduled continuation rather than delivering a final reply.
     const durableAnswer = requiresReply && fallbackKind === 'final'
       && (turn.terminalStatus ?? 'completed') === 'completed'
-      && !isBridgeNothingToSendFinal(turn.finalText)
+      && !isDeliberateSilentTurn()
       && !antigravityOneShotScheduleWait;
     if ((turn.finalText ?? '').trim().length === 0) {
       const attributableMarkers = attributableBridgeReplyMarkers(

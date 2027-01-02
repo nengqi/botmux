@@ -26,7 +26,10 @@
  *         strip the sentinel line and forward the prose (empty marker set → not
  *         suppressed).
  *     A token that only appears inline (mid-sentence, or with prose after it) is
- *     a normal answer and is left untouched.
+ *     a normal answer and is left untouched. Pure malformed/wrapped sentinel
+ *     runs are silence too. Short sentinel-bookended narration keeps its body
+ *     visible unless an attributable explicit final already reached the same
+ *     thread; progress/auxiliary evidence alone never authorizes that drop.
  *   - Adopt mode never suppresses: in /adopt the model in the adopted
  *     session is unaware of botmux, so transcript drain is the ONLY
  *     channel from model to Lark. There's no `botmux send` to compete
@@ -252,8 +255,87 @@ const BRIDGE_SENTINEL_TOKENS: readonly string[] = [
   BRIDGE_NO_REPLY_SENTINEL_LEGACY,
 ];
 
+const BRIDGE_SENTINEL_ALT = BRIDGE_SENTINEL_TOKENS.join('|');
+const WRAPPED_BRIDGE_SENTINEL_BODY =
+  `(?:\\*\\*\\s*(?:(\`{1,3})\\s*(?:${BRIDGE_SENTINEL_ALT})\\s*\\1|(?:${BRIDGE_SENTINEL_ALT}))\\s*\\*\\*|__\\s*(?:${BRIDGE_SENTINEL_ALT})\\s*__|(\`{1,3})\\s*(?:${BRIDGE_SENTINEL_ALT})\\s*\\2|(?:${BRIDGE_SENTINEL_ALT}))`;
+/** Standalone sentinel line with an optional short non-identifier token-glitch
+ *  suffix (e.g. multilingual EOS slip `BOTMUX_NOTHING_TO_SENDを進` or trailing
+ *  punctuation `BOTMUX_NOTHING_TO_SEND.` / `` `BOTMUX_NOTHING_TO_SEND`。 ``).
+ *  ASCII identifier characters `[A-Za-z0-9_]` are excluded from the glued
+ *  suffix so code symbols like `BOTMUX_NOTHING_TO_SEND_FLAG` never match. */
+const STANDALONE_OR_GLITCHED_SENTINEL_LINE_RE = new RegExp(
+  `^${WRAPPED_BRIDGE_SENTINEL_BODY}(?:[^\\sA-Za-z0-9_]{1,8})?$`,
+);
+/** Single-line glued-glitch prefix: requires at least one glued non-identifier
+ *  char before whitespace so ordinary prose like `BOTMUX_NOTHING_TO_SEND is ...`
+ *  never matches. */
+const LEADING_GLITCHED_SENTINEL_PREFIX_RE = new RegExp(
+  `^${WRAPPED_BRIDGE_SENTINEL_BODY}[^\\sA-Za-z0-9_]{1,8}\\s+`,
+);
+/** Trailing sentinel marker at the end of a short sentinel self-correction
+ *  monologue, tolerating optional backtick/bold wrappers and closing sentence
+ *  punctuation. Checked ONLY when the message is already anchored by a leading
+ *  standalone/glitched sentinel so explanatory prose ending with
+ *  `` `BOTMUX_NOTHING_TO_SEND`。 `` is never swallowed. */
+const TRAILING_SENTINEL_MARKER_WITH_PUNCT_RE = new RegExp(
+  `(?:^|[\\s.,!?;:。，！？；：…—–\\-)\\]）】》"'“”])${WRAPPED_BRIDGE_SENTINEL_BODY}[.。!！?？…"'”’）)]*$`,
+);
+const MALFORMED_SENTINEL_SELF_CORRECTION_MAX_CHARS = 600;
+
 function hasAnyBridgeSentinelToken(text: string): boolean {
   return BRIDGE_SENTINEL_TOKENS.some(token => text.includes(token));
+}
+
+function normalizeMalformedBridgeSentinelText(text: string): string {
+  return text.replace(/\r\n?/g, '\n').replace(/\p{Cf}/gu, '').trim();
+}
+
+/** Pure malformed silence contains no prose: every non-empty line is just a
+ *  bare/wrapped sentinel with an optional bounded glitch suffix. Handling the
+ *  whole run also covers repeated multilingual slips, which must not leak merely
+ *  because the final line is glitched too. Whitespace inside an otherwise
+ *  standalone wrapper is accepted by STANDALONE_OR_GLITCHED_SENTINEL_LINE_RE. */
+function isPureMalformedBridgeSentinelSilence(withoutCitations: string): boolean {
+  const normalized = normalizeMalformedBridgeSentinelText(withoutCitations);
+  if (!normalized || !hasAnyBridgeSentinelToken(normalized)) return false;
+  return normalized.split('\n').every(line => {
+    const trimmed = line.trim();
+    return trimmed.length === 0 || STANDALONE_OR_GLITCHED_SENTINEL_LINE_RE.test(trimmed);
+  });
+}
+
+/** Extract the visible body from a short sentinel-bookended narration, if and
+ *  only if both strict anchors match. A defined result does NOT mean pure
+ *  silence: callers must preserve this body unless a final delivery marker
+ *  independently proves that the narration followed an already-sent answer.
+ *  Returning the body lets the zero-marker path fail open; only unambiguous
+ *  standalone anchors are removed, while ambiguous inline code stays intact. */
+function malformedBridgeSentinelNarrationBody(text: string): string | undefined {
+  const normalized = normalizeMalformedBridgeSentinelText(text);
+  if (!normalized || !hasAnyBridgeSentinelToken(normalized)
+    || normalized.length > MALFORMED_SENTINEL_SELF_CORRECTION_MAX_CHARS) return undefined;
+  const firstNl = normalized.indexOf('\n');
+  const startsWithSentinelAnchor = firstNl !== -1
+    ? STANDALONE_OR_GLITCHED_SENTINEL_LINE_RE.test(normalized.slice(0, firstNl).trim())
+    : LEADING_GLITCHED_SENTINEL_PREFIX_RE.test(normalized);
+  if (!startsWithSentinelAnchor) return undefined;
+  const lastNl = normalized.lastIndexOf('\n');
+  const lastLine = (lastNl === -1 ? normalized : normalized.slice(lastNl + 1)).trim();
+  if (!STANDALONE_OR_GLITCHED_SENTINEL_LINE_RE.test(lastLine)
+    && !TRAILING_SENTINEL_MARKER_WITH_PUNCT_RE.test(lastLine)) return undefined;
+
+  let body = firstNl === -1
+    ? normalized.replace(LEADING_GLITCHED_SENTINEL_PREFIX_RE, '')
+    : normalized.slice(firstNl + 1);
+  // Only a standalone trailing anchor can be removed without guessing whether
+  // adjacent quotes/parentheses belong to real code. An inline trailing marker
+  // remains verbatim on the zero-marker fail-open path; positive final-delivery
+  // evidence suppresses the whole narration before this renderer is used.
+  if (STANDALONE_OR_GLITCHED_SENTINEL_LINE_RE.test(lastLine)) {
+    const bodyLastNl = body.lastIndexOf('\n');
+    body = bodyLastNl === -1 ? '' : body.slice(0, bodyLastNl);
+  }
+  return body.trim();
 }
 
 /** Remove all complete same-family memory-citation envelopes anywhere in `text`
@@ -332,9 +414,15 @@ export function isBridgeNothingToSendFinal(finalText: string | undefined): boole
   // callers forward the remainder through the normal send-marker gate (so a turn
   // that already `botmux send`-ed is still suppressed, but an un-sent answer is
   // delivered instead of lost). Only a final that is EMPTY once the sentinel is
-  // stripped counts as silence here.
-  return stripTrailingBridgeSentinelLine(withoutCitations).trim().length === 0
-    && hasTrailingBridgeSentinelLine(withoutCitations);
+  // stripped counts as silence here. A pure run of malformed/wrapped sentinels
+  // is likewise silent because no visible prose remains. Sentinel-bookended
+  // narration is deliberately excluded: its body is real text until positive
+  // final-delivery evidence proves it was only post-send narration.
+  if (stripTrailingBridgeSentinelLine(withoutCitations).trim().length === 0
+    && hasTrailingBridgeSentinelLine(withoutCitations)) {
+    return true;
+  }
+  return isPureMalformedBridgeSentinelSilence(withoutCitations);
 }
 
 /** True when the LAST non-empty line of `finalText` is exactly a sentinel token
@@ -545,6 +633,15 @@ export function stripTrailingMemoryCitationAndSentinel(text: string): string {
 }
 
 export function bridgePostText(finalText: string, adoptMode: boolean): string {
+  if (!adoptMode) {
+    if (isBridgeNothingToSendFinal(finalText)) return '';
+    const narrationBody = malformedBridgeSentinelNarrationBody(
+      stripTrailingMemoryCitation(finalText),
+    );
+    if (narrationBody !== undefined) {
+      return hasUserVisibleText(narrationBody) ? narrationBody : '';
+    }
+  }
   const postText = adoptMode
     ? stripTrailingMemoryCitation(finalText)
     : stripTrailingMemoryCitationAndSentinel(finalText);
@@ -1052,6 +1149,28 @@ export function attributableBridgeReplyMarkers(
     }
     return lower !== undefined && marker.sentAtMs >= lower && marker.sentAtMs < upper;
   });
+}
+
+/** A short sentinel-bookended body is not pure silence on its own. Suppress it
+ *  only when an attributable explicit final already reached this same thread;
+ *  progress/auxiliary sends and delivery-independent output are insufficient.
+ *  Worker durable replies use this same narrow exception so they neither bypass
+ *  the positive delivery proof nor misclassify a zero-marker visible answer as
+ *  silence. Transcript delivery keeps its existing prose-forwarding semantics. */
+export function shouldSuppressDeliveredBridgeSentinelNarration(
+  turn: BridgeGateInput,
+  nextBoundaryMs: number | undefined,
+  markers: readonly BridgeSendMarker[],
+  adoptMode: boolean,
+  replyDelivery: 'send' | 'transcript' = 'send',
+): boolean {
+  if (adoptMode || replyDelivery === 'transcript' || turn.finalText === undefined) return false;
+  const body = malformedBridgeSentinelNarrationBody(
+    stripMemoryCitationsForSilenceCheck(turn.finalText),
+  );
+  if (body === undefined || body.length === 0) return false;
+  return attributableBridgeReplyMarkers(turn, nextBoundaryMs, markers)
+    .some(marker => finalBridgeSendMarkerCoversOwnThread(turn, marker));
 }
 
 export function shouldSuppressBridgeEmit(
